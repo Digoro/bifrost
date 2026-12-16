@@ -24,6 +24,7 @@ pub const WM_CANCEL: u32 = WM_APP + 3;
 pub const WM_TRAY: u32 = WM_APP + 4;
 pub const WM_CLOSE_SEL: u32 = WM_APP + 5;
 pub const WM_SEARCH: u32 = WM_APP + 6; // wparam: first typed char (or 0)
+pub const WM_MIN_SEL: u32 = WM_APP + 7;
 
 const TIMER_SHOW: usize = 1;
 const SHOW_DELAY_MS: u32 = 90; // quick taps switch without flashing the UI
@@ -37,6 +38,7 @@ pub static OVERLAY: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 pub static TRIG_MOD: AtomicU8 = AtomicU8::new(0); // 0 = Alt, 1 = Ctrl
 pub static TRIG_KEY: AtomicU16 = AtomicU16::new(0x09);
 pub static CLOSE_KEY: AtomicU16 = AtomicU16::new(0x2E);
+pub static MIN_KEY: AtomicU16 = AtomicU16::new(0x24);
 
 pub struct Item {
     pub hwnd: HWND,
@@ -133,6 +135,7 @@ pub fn set_settings(cfg: Settings) {
     TRIG_MOD.store((cfg.trigger_mod == Modifier::Ctrl) as u8, Ordering::Relaxed);
     TRIG_KEY.store(cfg.trigger_key, Ordering::Relaxed);
     CLOSE_KEY.store(cfg.close_key, Ordering::Relaxed);
+    MIN_KEY.store(cfg.minimize_key, Ordering::Relaxed);
     ST.with(|c| c.borrow_mut().cfg = cfg);
 }
 
@@ -632,9 +635,28 @@ unsafe fn finish(hwnd: HWND, s: &mut State, commit: bool) {
     }
 }
 
+/// Minimise the selected window. With "include minimised" on it stays in the
+/// list (dimmed); otherwise it leaves the list like a closed window.
+unsafe fn minimize_selected(hwnd: HWND, s: &mut State) {
+    let Some(&ii) = s.view.get(s.sel) else { return };
+    PostMessageW(s.items[ii].hwnd, WM_SYSCOMMAND, SC_MINIMIZE as usize, 0);
+    if s.cfg.include_minimized {
+        s.items[ii].minimized = true;
+        if s.visible {
+            InvalidateRect(hwnd, null(), 0);
+        }
+        return;
+    }
+    remove_selected(hwnd, s, ii);
+}
+
 unsafe fn close_selected(hwnd: HWND, s: &mut State) {
     let Some(&ii) = s.view.get(s.sel) else { return };
     PostMessageW(s.items[ii].hwnd, WM_CLOSE, 0, 0);
+    remove_selected(hwnd, s, ii);
+}
+
+unsafe fn remove_selected(hwnd: HWND, s: &mut State, ii: usize) {
     let mut gone = s.items.remove(ii);
     free_item(&mut gone);
     s.view = s.view.iter().filter(|&&j| j != ii).map(|&j| if j > ii { j - 1 } else { j }).collect();
@@ -852,6 +874,10 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
         }
         WM_COMMIT | WM_CANCEL => {
             ST.with(|c| finish(hwnd, &mut c.borrow_mut(), msg == WM_COMMIT));
+            0
+        }
+        WM_MIN_SEL => {
+            ST.with(|c| minimize_selected(hwnd, &mut c.borrow_mut()));
             0
         }
         WM_CLOSE_SEL => {

@@ -30,6 +30,7 @@ const THEME: u8 = 4;
 const TRIG: u8 = 5;
 const CLOSE: u8 = 6;
 const START: u8 = 7;
+const MINK: u8 = 8;
 const CHIP: u8 = 100; // "part" id of a dropdown chip
 const WM_MOUSELEAVE: u32 = 0x02A3;
 
@@ -49,6 +50,7 @@ const CARDS: &[(&str, &[RowDef])] = &[
     ("단축키", &[
         RowDef { id: TRIG, label: "전환 단축키" },
         RowDef { id: CLOSE, label: "선택한 창 닫기" },
+        RowDef { id: MINK, label: "선택한 창 최소화" },
     ]),
     ("일반", &[RowDef { id: START, label: "Windows 시작 시 자동 실행" }]),
 ];
@@ -172,7 +174,7 @@ fn ctl_rects(id: u8, row: &RECT, k: f32) -> Vec<(u8, RECT)> {
             v.push((CHIP, mk(x0 - s(8.0) - s(92.0), s(92.0), s(32.0))));
             v
         }
-        CLOSE => vec![(CHIP, mk(right - s(116.0), s(116.0), s(32.0)))],
+        CLOSE | MINK => vec![(CHIP, mk(right - s(116.0), s(116.0), s(32.0)))],
         _ => vec![(0, mk(right - s(44.0), s(44.0), s(24.0)))], // toggle
     }
 }
@@ -470,6 +472,7 @@ unsafe fn click(hwnd: HWND, ui: &mut Ui, x: i32, y: i32) {
         (TRIG, CHIP) => return open_menu(hwnd, TRIG, TRIGGER_KEYS, ui.cfg.trigger_key, &rect, ui.k, light),
         (TRIG, p) => ui.cfg.trigger_mod = if p == 1 { Modifier::Ctrl } else { Modifier::Alt },
         (CLOSE, _) => return open_menu(hwnd, CLOSE, CLOSE_KEYS, ui.cfg.close_key, &rect, ui.k, light),
+        (MINK, _) => return open_menu(hwnd, MINK, MIN_KEYS, ui.cfg.minimize_key, &rect, ui.k, light),
         (AUTO, _) => ui.cfg.auto_scale = !ui.cfg.auto_scale,
         (MINI, _) => ui.cfg.include_minimized = !ui.cfg.include_minimized,
         (MON, _) => ui.cfg.monitor_only = !ui.cfg.monitor_only,
@@ -615,7 +618,7 @@ unsafe fn draw(mem: HDC, rc: RECT, ui: &Ui) {
                 // select trigger: outlined, chevron on the right
                 let bg = if hov(CHIP) { p.muted } else { p.bg };
                 gfx::bordered(g, x, y, w, h, 6.0 * k, argb(p.input, 255), argb(bg, 255));
-                let vk = if *id == TRIG { ui.cfg.trigger_key } else { ui.cfg.close_key };
+                let vk = match *id { TRIG => ui.cfg.trigger_key, MINK => ui.cfg.minimize_key, _ => ui.cfg.close_key };
                 text(mem, ui.f_small, &key_name(vk), RECT { left: r.left + s(12.0), top: r.top, right: r.right - s(28.0), bottom: r.bottom }, p.fg, DT_LEFT | DT_VCENTER);
                 let (cx, cy, d) = (x + w - 16.0 * k, y + h / 2.0, 3.5 * k);
                 let c = argb(p.dim, 255);
@@ -751,6 +754,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     match wp as u8 {
                         TRIG => ui.cfg.trigger_key = lp as u16,
                         CLOSE => ui.cfg.close_key = lp as u16,
+                        MINK => ui.cfg.minimize_key = lp as u16,
                         _ => {}
                     }
                     commit(hwnd, ui);
