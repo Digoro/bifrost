@@ -58,7 +58,7 @@ pub unsafe extern "system" fn proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT
             let vk = k.vkCode as u16;
             let mode = MODE.load(Relaxed);
             let ctrl_trigger = TRIG_MOD.load(Relaxed) == 1;
-            let (tkey, ckey) = (TRIG_KEY.load(Relaxed), CLOSE_KEY.load(Relaxed));
+            let (tkey, ckey, mkey) = (TRIG_KEY.load(Relaxed), CLOSE_KEY.load(Relaxed), MIN_KEY.load(Relaxed));
             let alt = k.flags & LLKHF_ALTDOWN != 0;
             let shift = pressed(VK_SHIFT) as usize;
 
@@ -104,6 +104,10 @@ pub unsafe extern "system" fn proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT
                             post(WM_NEXT, 0);
                             return 1;
                         }
+                        _ if vk == mkey && vk != ckey => {
+                            post(WM_MIN_SEL, 0);
+                            return 1;
+                        }
                         _ if vk == ckey => {
                             post(WM_CLOSE_SEL, 0);
                             return 1;
@@ -115,7 +119,7 @@ pub unsafe extern "system" fn proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT
                         }
                         _ => {}
                     }
-                } else if up && (vk == ckey || matches!(vk, VK_ESCAPE | VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN)) {
+                } else if up && (vk == ckey || vk == mkey || matches!(vk, VK_ESCAPE | VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN)) {
                     return 1;
                 }
             } else if mode == 2 && down {

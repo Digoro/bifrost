@@ -10,6 +10,10 @@ Bifrost는 Windows의 Alt+Tab을 그대로 가져와 더 쓰기 편하게 바꾼
 
 Rust와 Win32 API만으로 만들어 실행 파일이 약 270KB이고, 설치 없이 `bifrost.exe` 하나로 동작합니다. 입력이 없을 때는 메시지를 기다리기만 합니다.
 
+## 다운로드
+
+[**최신 릴리즈에서 bifrost.exe 받기**](https://github.com/Digoro/bifrost/releases/latest) — 받은 파일을 실행하면 트레이에 상주합니다. 직접 빌드하려면 아래 [설치와 빌드](#설치와-빌드)를 참고하세요.
+
 <p align="center">
   <img src="docs/screenshots/sw-thumbs-dark.png" alt="Bifrost 전환 화면 (다크, 실시간 미리보기)" width="860">
 </p>
@@ -39,9 +43,10 @@ Rust와 Win32 API만으로 만들어 실행 파일이 약 270KB이고, 설치 �
 | 자동 축소 | 창이 많아지면 미리보기를 줄이고, 그래도 안 들어가면 아이콘, 그다음 제목 목록으로 전환합니다. 켜고 끌 수 있습니다. |
 | 검색 | 전환 중에 글자를 입력하면 제목으로 필터링합니다. 한글 입력도 됩니다. |
 | 창 닫기 | 전환 중 지정한 키(기본 Delete) 또는 마우스 가운데 버튼으로 선택한 창을 닫습니다. |
+| 창 최소화 | 전환 중 지정한 키(기본 Home)로 선택한 창을 최소화합니다. |
 | 최소화 창 포함 | 기본은 제외입니다. 포함하면 흐리게 표시합니다. |
 | 현재 모니터만 | 마우스가 있는 모니터의 창만 보여 줍니다. |
-| 단축키 설정 | 전환 키 조합(Alt 또는 Ctrl + Tab, `, Space, Q, E)과 닫기 키를 바꿀 수 있습니다. |
+| 단축키 설정 | 전환 키 조합(Alt 또는 Ctrl + Tab, `, Space, Q, E), 닫기·최소화 키를 바꿀 수 있습니다. |
 | 테마 | 시스템 설정을 따르거나 라이트·다크를 직접 고릅니다. |
 | 빠른 전환 | 90ms 안에 끝나는 짧은 Alt+Tab은 화면을 띄우지 않고 바로 전환합니다. |
 | 자동 실행 | Windows 시작 시 자동으로 실행하는 옵션이 있습니다. |
@@ -58,6 +63,7 @@ Rust와 Win32 API만으로 만들어 실행 파일이 약 270KB이고, 설치 �
 | 선택한 창으로 전환 | `Alt`를 뗍니다 (또는 카드를 클릭) |
 | 취소 | `Esc` |
 | 선택한 창 닫기 | `Delete` (설정에서 변경), 카드를 마우스 가운데 버튼으로 클릭 |
+| 선택한 창 최소화 | `Home` (설정에서 변경) |
 | 검색 시작 | 글자·숫자 키 또는 `/` |
 | 검색 중 이동 / 확정 / 취소 | `↑` `↓` `Tab` / `Enter` / `Esc` |
 
@@ -76,6 +82,7 @@ theme=system             # system | light | dark
 trigger_modifier=alt     # alt | ctrl
 trigger_key=Tab          # Tab ` Space Q E, 그 밖에 A-Z, 0-9, F1-F12도 직접 적으면 동작
 close_key=Delete         # Delete W X End Insert, 그 밖에 A-Z, 0-9, F1-F12, Backspace
+minimize_key=Home        # Home M N PageDown PageUp, 그 밖에 A-Z, 0-9, F1-F12
 ```
 
 실행 옵션

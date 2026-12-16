@@ -43,6 +43,7 @@ pub struct Settings {
     pub trigger_mod: Modifier,
     pub trigger_key: u16,
     pub close_key: u16,
+    pub minimize_key: u16,
 }
 
 impl Default for Settings {
@@ -56,17 +57,20 @@ impl Default for Settings {
             trigger_mod: Modifier::Alt,
             trigger_key: 0x09, // Tab
             close_key: 0x2E,   // Delete
+            minimize_key: 0x24, // Home
         }
     }
 }
 
 pub const TRIGGER_KEYS: &[(&str, u16)] =
     &[("Tab", 0x09), ("`", 0xC0), ("Space", 0x20), ("Q", 0x51), ("E", 0x45)];
+pub const MIN_KEYS: &[(&str, u16)] =
+    &[("Home", 0x24), ("M", 0x4D), ("N", 0x4E), ("PageDown", 0x22), ("PageUp", 0x21)];
 pub const CLOSE_KEYS: &[(&str, u16)] =
     &[("Delete", 0x2E), ("W", 0x57), ("X", 0x58), ("End", 0x23), ("Insert", 0x2D)];
 
 pub fn key_name(vk: u16) -> String {
-    for t in [TRIGGER_KEYS, CLOSE_KEYS] {
+    for t in [TRIGGER_KEYS, CLOSE_KEYS, MIN_KEYS] {
         if let Some((n, _)) = t.iter().find(|(_, v)| *v == vk) {
             return n.to_string();
         }
@@ -82,7 +86,7 @@ pub fn key_name(vk: u16) -> String {
 /// Accepts names from the dialog tables, single letters/digits, F1–F12, Backspace.
 pub fn parse_key(s: &str) -> Option<u16> {
     let s = s.trim();
-    for t in [TRIGGER_KEYS, CLOSE_KEYS] {
+    for t in [TRIGGER_KEYS, CLOSE_KEYS, MIN_KEYS] {
         if let Some((_, v)) = t.iter().find(|(n, _)| n.eq_ignore_ascii_case(s)) {
             return Some(*v);
         }
@@ -139,6 +143,7 @@ impl Settings {
                 }
                 "trigger_key" => s.trigger_key = parse_key(v).unwrap_or(s.trigger_key),
                 "close_key" => s.close_key = parse_key(v).unwrap_or(s.close_key),
+                "minimize_key" => s.minimize_key = parse_key(v).unwrap_or(s.minimize_key),
                 _ => {}
             }
         }
@@ -157,13 +162,14 @@ impl Settings {
             Theme::Dark => "dark",
         };
         let text = format!(
-            "view={view}\nauto_scale={}\ninclude_minimized={}\nmonitor_only={}\ntheme={theme}\ntrigger_modifier={}\ntrigger_key={}\nclose_key={}\n",
+            "view={view}\nauto_scale={}\ninclude_minimized={}\nmonitor_only={}\ntheme={theme}\ntrigger_modifier={}\ntrigger_key={}\nclose_key={}\nminimize_key={}\n",
             self.auto_scale,
             self.include_minimized,
             self.monitor_only,
             if self.trigger_mod == Modifier::Ctrl { "ctrl" } else { "alt" },
             key_name(self.trigger_key),
             key_name(self.close_key),
+            key_name(self.minimize_key),
         );
         let p = Self::path();
         if let Some(dir) = p.parent() {
