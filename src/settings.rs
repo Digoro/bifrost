@@ -65,9 +65,9 @@ impl Default for Settings {
 pub const TRIGGER_KEYS: &[(&str, u16)] =
     &[("Tab", 0x09), ("`", 0xC0), ("Space", 0x20), ("Q", 0x51), ("E", 0x45)];
 pub const MIN_KEYS: &[(&str, u16)] =
-    &[("Home", 0x24), ("M", 0x4D), ("N", 0x4E), ("PageDown", 0x22), ("PageUp", 0x21)];
+    &[("Home", 0x24), ("M", 0x4D), ("N", 0x4E), ("PageDown", 0x22), ("PageUp", 0x21), ("직접 지정…", 0)];
 pub const CLOSE_KEYS: &[(&str, u16)] =
-    &[("Delete", 0x2E), ("W", 0x57), ("X", 0x58), ("End", 0x23), ("Insert", 0x2D)];
+    &[("Delete", 0x2E), ("W", 0x57), ("X", 0x58), ("End", 0x23), ("Insert", 0x2D), ("직접 지정…", 0)];
 
 pub fn key_name(vk: u16) -> String {
     for t in [TRIGGER_KEYS, CLOSE_KEYS, MIN_KEYS] {
@@ -102,6 +102,9 @@ pub fn parse_key(s: &str) -> Option<u16> {
         if (1..=12).contains(&n) {
             return Some(0x6F + n);
         }
+    }
+    if let Some(h) = u.strip_prefix("0X") {
+        return u16::from_str_radix(h, 16).ok().filter(|v| *v != 0 && *v < 0xFF);
     }
     (u == "BACKSPACE").then_some(0x08)
 }

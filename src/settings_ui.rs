@@ -102,6 +102,7 @@ struct Ui {
     f_bold: HFONT,
     f_small: HFONT,
     tracking: bool,
+    capture: Option<u8>, // shortcut row waiting for a key press
 }
 
 thread_local! { static UI: RefCell<Option<Ui>> = const { RefCell::new(None) }; }
@@ -234,7 +235,7 @@ pub fn open() {
                 f_body: font(14.0 * k, 400),
                 f_bold: font(14.0 * k, 700),
                 f_small: font(13.0 * k, 400),
-                tracking: false,
+                tracking: false, capture: None,
             })
         });
 
@@ -515,7 +516,7 @@ pub fn render_to_bmp(path: &str, light: bool) {
         let mut cfg = Settings::default();
         cfg.theme = if light { Theme::Light } else { Theme::Dark };
         let ui = Ui { k, cfg, start: true, hover: None, f_body: font(14.0, 400), f_bold: font(14.0, 700),
-                      f_small: font(13.0, 400), tracking: false };
+                      f_small: font(13.0, 400), tracking: false, capture: None };
         let (w, h) = (WIDTH as i32, geometry(k).height);
         let screen = GetDC(null_mut());
         let mem = CreateCompatibleDC(screen);
@@ -619,7 +620,9 @@ unsafe fn draw(mem: HDC, rc: RECT, ui: &Ui) {
                 let bg = if hov(CHIP) { p.muted } else { p.bg };
                 gfx::bordered(g, x, y, w, h, 6.0 * k, argb(p.input, 255), argb(bg, 255));
                 let vk = match *id { TRIG => ui.cfg.trigger_key, MINK => ui.cfg.minimize_key, _ => ui.cfg.close_key };
-                text(mem, ui.f_small, &key_name(vk), RECT { left: r.left + s(12.0), top: r.top, right: r.right - s(28.0), bottom: r.bottom }, p.fg, DT_LEFT | DT_VCENTER);
+                let capturing = ui.capture == Some(*id);
+                let label = if capturing { "키를 누르세요".to_string() } else { key_label(vk) };
+                text(mem, ui.f_small, &label, RECT { left: r.left + s(12.0), top: r.top, right: r.right - s(28.0), bottom: r.bottom }, if capturing { p.primary } else { p.fg }, DT_LEFT | DT_VCENTER);
                 let (cx, cy, d) = (x + w - 16.0 * k, y + h / 2.0, 3.5 * k);
                 let c = argb(p.dim, 255);
                 gfx::line(g, cx - d, cy - d * 0.5, cx, cy + d * 0.5, 1.4 * k, c);
@@ -743,6 +746,9 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_LBUTTONDOWN => {
             UI.with(|u| {
                 if let Some(ui) = u.borrow_mut().as_mut() {
+                    if ui.capture.take().is_some() {
+                        InvalidateRect(hwnd, null(), 0);
+                    }
                     click(hwnd, ui, x, y);
                 }
             });
@@ -751,6 +757,11 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_PICK => {
             UI.with(|u| {
                 if let Some(ui) = u.borrow_mut().as_mut() {
+                    if lp == 0 {
+                        ui.capture = Some(wp as u8); // "직접 지정…": wait for the next key
+                        InvalidateRect(hwnd, null(), 0);
+                        SetFocus(hwnd);
+                    } else {
                     match wp as u8 {
                         TRIG => ui.cfg.trigger_key = lp as u16,
                         CLOSE => ui.cfg.close_key = lp as u16,
@@ -758,10 +769,12 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                         _ => {}
                     }
                     commit(hwnd, ui);
+                    }
                 }
             });
             0
         }
+        WM_KEYDOWN | WM_SYSKEYDOWN if capturing(hwnd, wp as u16) => 0,
         WM_KEYDOWN if wp as u16 == VK_ESCAPE => {
             DestroyWindow(hwnd);
             0
@@ -805,4 +818,45 @@ fn wordmark_path() -> &'static str {
     let start = rest.find(" d=\"").map_or(0, |i| i + 4);
     let end = rest[start..].find('"').map_or(0, |i| start + i);
     &rest[start..end]
+}
+
+/// Human-readable key name for the chip (falls back to the OS key name).
+fn key_label(vk: u16) -> String {
+    let n = key_name(vk);
+    if !n.starts_with("0x") {
+        return n;
+    }
+    unsafe {
+        let sc = MapVirtualKeyW(vk as u32, 0);
+        let ext = matches!(vk, 0x21..=0x28 | 0x2C..=0x2E | 0x5B | 0x5C | 0x6F | 0x90) as i32;
+        let mut b = [0u16; 32];
+        let len = GetKeyNameTextW(((sc as i32) << 16 | ext << 24) as i32, b.as_mut_ptr(), 32);
+        if len > 0 { String::from_utf16_lossy(&b[..len as usize]) } else { n }
+    }
+}
+
+/// While a shortcut row is waiting for a key, consume the key press. Returns true if handled.
+fn capturing(hwnd: HWND, vk: u16) -> bool {
+    UI.with(|u| {
+        let mut b = u.borrow_mut();
+        let Some(ui) = b.as_mut() else { return false };
+        let Some(id) = ui.capture else { return false };
+        // modifiers alone are not shortcuts; wait for a real key
+        if matches!(vk, 0x10 | 0x11 | 0x12 | 0x5B | 0x5C | 0xA0..=0xA5 | 0x14 | 0x90 | 0x91) {
+            return true;
+        }
+        ui.capture = None;
+        // Esc cancels; the trigger key itself would make switching impossible
+        if vk != VK_ESCAPE && vk != ui.cfg.trigger_key {
+            if id == CLOSE {
+                ui.cfg.close_key = vk;
+            } else {
+                ui.cfg.minimize_key = vk;
+            }
+            unsafe { commit(hwnd, ui) };
+        } else {
+            unsafe { InvalidateRect(hwnd, null(), 0) };
+        }
+        true
+    })
 }

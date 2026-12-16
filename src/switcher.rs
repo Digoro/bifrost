@@ -12,6 +12,7 @@ use windows_sys::Win32::Graphics::Dwm::*;
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::System::Threading::*;
 use windows_sys::Win32::UI::HiDpi::*;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows_sys::Win32::UI::Shell::ExtractIconExW;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -96,6 +97,9 @@ pub struct State {
     edit_brush: HBRUSH,
     edit: HWND,
     demo: bool, // offscreen README renderings: draw mock previews
+    hover: Option<usize>, // card under the mouse (position in `view`)
+    hover_btn: u8,        // 0 none, 1 minimise, 2 close
+    tracking: bool,
 }
 
 impl State {
@@ -116,6 +120,9 @@ impl State {
             edit_brush: null_mut(),
             edit: null_mut(),
             demo: false,
+            hover: None,
+            hover_btn: 0,
+            tracking: false,
         }
     }
 }
@@ -577,6 +584,8 @@ unsafe fn show(hwnd: HWND, s: &mut State) {
     if s.items.is_empty() || s.visible {
         return;
     }
+    s.hover = None;
+    s.hover_btn = 0;
     refresh_colors(s);
     for it in s.items.iter_mut() {
         it.title = title_of(it.hwnd);
@@ -707,6 +716,33 @@ unsafe fn start_search(hwnd: HWND, s: &mut State, ch: u16) {
     refilter(hwnd, s);
 }
 
+/// Minimise / close buttons in a card's top-right corner: (minimise, close).
+fn card_buttons(l: &Layout, cell: &RECT, k: f32) -> (RECT, RECT) {
+    let sc = |v: f32| (v * k) as i32;
+    let sz = sc(24.0);
+    let gap = sc(4.0);
+    let (right, top) = match l.mode {
+        View::Thumbs => (cell.right - l.cp - sc(2.0), cell.top + l.cp + ((cell.bottom - l.cp - l.th - cell.top - l.cp) - sz) / 2),
+        View::Icons => (cell.right - sc(6.0), cell.top + sc(6.0)),
+        View::Titles => (cell.right - sc(8.0), cell.top + (l.cell_h - sz) / 2),
+    };
+    let close = RECT { left: right - sz, top, right, bottom: top + sz };
+    let min = RECT { left: close.left - gap - sz, top, right: close.left - gap, bottom: top + sz };
+    (min, close)
+}
+
+fn in_rect(r: &RECT, x: i32, y: i32) -> bool {
+    x >= r.left && x < r.right && y >= r.top && y < r.bottom
+}
+
+/// Which card shows its buttons (hovered, else selected) and which button the mouse is over.
+fn button_hit(s: &State, x: i32, y: i32) -> Option<(usize, u8)> {
+    let vi = s.hover.unwrap_or(s.sel);
+    let cell = item_rect(&s.lay, s.first_row, vi)?;
+    let (m, c) = card_buttons(&s.lay, &cell, s.scale);
+    if in_rect(&m, x, y) { Some((vi, 1)) } else if in_rect(&c, x, y) { Some((vi, 2)) } else { None }
+}
+
 fn hit_test(s: &State, x: i32, y: i32) -> Option<usize> {
     (0..s.view.len()).find(|&vi| {
         item_rect(&s.lay, s.first_row, vi)
@@ -799,7 +835,7 @@ unsafe fn draw(mem: HDC, w: i32, h: i32, s: &State) {
                 let head = b.top - (cell.top + l.cp);
                 let hy = cell.top + l.cp;
                 draw_icon(cell.left + l.cp + sc(2.0), hy + (head - isz) / 2, isz, it);
-                let tr = RECT { left: cell.left + l.cp + sc(2.0) + isz + sc(8.0), top: hy, right: cell.right - l.cp - sc(2.0), bottom: hy + head };
+                let tr = RECT { left: cell.left + l.cp + sc(2.0) + isz + sc(8.0), top: hy, right: title_right(s, l, vi, &cell, k, cell.right - l.cp - sc(2.0)), bottom: hy + head };
                 text(mem, &it.title, tr, col, DT_LEFT);
             }
             View::Icons => {
@@ -809,9 +845,33 @@ unsafe fn draw(mem: HDC, w: i32, h: i32, s: &State) {
             View::Titles => {
                 let isz = (l.cell_h - sc(6.0)).clamp(sc(16.0), sc(24.0));
                 draw_icon(cell.left + sc(10.0), cell.top + (l.cell_h - isz) / 2, isz, it);
-                let tr = RECT { left: cell.left + sc(10.0) + isz + sc(10.0), top: cell.top, right: cell.right - sc(10.0), bottom: cell.bottom };
+                let tr = RECT { left: cell.left + sc(10.0) + isz + sc(10.0), top: cell.top, right: title_right(s, l, vi, &cell, k, cell.right - sc(10.0)), bottom: cell.bottom };
                 text(mem, &it.title, tr, col, DT_LEFT);
             }
+        }
+    }
+
+    // minimise / close buttons on the hovered (else selected) card
+    if s.hover.unwrap_or(s.sel) < s.view.len() {
+        if let Some(cell) = item_rect(l, s.first_row, s.hover.unwrap_or(s.sel)) {
+            let (mr, cr) = card_buttons(l, &cell, k);
+            let g = crate::gfx::begin(mem);
+            let hot = if s.hover.is_some() { s.hover_btn } else { 0 };
+            for (i, r) in [(1u8, mr), (2u8, cr)] {
+                let (x, y, w, h) = (r.left as f32, r.top as f32, (r.right - r.left) as f32, (r.bottom - r.top) as f32);
+                let danger = i == 2 && hot == 2;
+                let fill = if danger { rgb(220, 38, 38) } else if hot == i { c.border } else { c.sel };
+                crate::gfx::bordered(g, x, y, w, h, 6.0 * k, crate::gfx::argb(c.border, 255), crate::gfx::argb(fill, 255));
+                let ink = crate::gfx::argb(if danger { rgb(255, 255, 255) } else { c.text }, 255);
+                let (cx, cy, d) = (x + w / 2.0, y + h / 2.0, 4.0 * k);
+                if i == 1 {
+                    crate::gfx::line(g, cx - d, cy, cx + d, cy, 1.5 * k, ink);
+                } else {
+                    crate::gfx::line(g, cx - d, cy - d, cx + d, cy + d, 1.5 * k, ink);
+                    crate::gfx::line(g, cx - d, cy + d, cx + d, cy - d, 1.5 * k, ink);
+                }
+            }
+            crate::gfx::end(g);
         }
     }
 
@@ -908,10 +968,51 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                 _ => DefWindowProcW(hwnd, msg, wp, lp),
             })
         }
+        WM_MOUSEMOVE => {
+            let (x, y) = ((lp & 0xFFFF) as i16 as i32, ((lp >> 16) & 0xFFFF) as i16 as i32);
+            ST.with(|c| {
+                let s = &mut *c.borrow_mut();
+                if !s.tracking {
+                    let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
+                    TrackMouseEvent(&mut t);
+                    s.tracking = true;
+                }
+                let hv = hit_test(s, x, y);
+                let (old_h, old_b) = (s.hover, s.hover_btn);
+                s.hover = hv;
+                s.hover_btn = if hv.is_some() { button_hit(s, x, y).map_or(0, |b| b.1) } else { 0 };
+                if (old_h, old_b) != (s.hover, s.hover_btn) {
+                    InvalidateRect(hwnd, null(), 0);
+                }
+            });
+            0
+        }
+        0x02A3 => {
+            // WM_MOUSELEAVE
+            ST.with(|c| {
+                let s = &mut *c.borrow_mut();
+                s.tracking = false;
+                if s.hover.is_some() {
+                    s.hover = None;
+                    s.hover_btn = 0;
+                    InvalidateRect(hwnd, null(), 0);
+                }
+            });
+            0
+        }
         WM_LBUTTONDOWN | WM_MBUTTONDOWN => {
             let (x, y) = ((lp & 0xFFFF) as i16 as i32, ((lp >> 16) & 0xFFFF) as i16 as i32);
             ST.with(|c| {
                 let s = &mut *c.borrow_mut();
+                if msg == WM_LBUTTONDOWN {
+                    if let Some((vi, b)) = button_hit(s, x, y) {
+                        s.sel = vi;
+                        if b == 1 { minimize_selected(hwnd, s) } else { close_selected(hwnd, s) }
+                        s.hover = None;
+                        s.hover_btn = 0;
+                        return;
+                    }
+                }
                 if let Some(vi) = hit_test(s, x, y) {
                     s.sel = vi;
                     if msg == WM_LBUTTONDOWN { finish(hwnd, s, true) } else { close_selected(hwnd, s) }
@@ -1262,5 +1363,14 @@ pub fn render_demo(path: &str, light: bool, view: View, scale: f32) {
         draw(mem, w, h, &s);
         SelectObject(mem, old);
         crate::gfx::save_bmp(mem, bmp, w, h, path);
+    }
+}
+
+/// Right edge for a card's title text: stops before the buttons when they are shown.
+fn title_right(s: &State, l: &Layout, vi: usize, cell: &RECT, k: f32, default: i32) -> i32 {
+    if vi == s.hover.unwrap_or(s.sel) {
+        default.min(card_buttons(l, cell, k).0.left - (6.0 * k) as i32)
+    } else {
+        default
     }
 }
