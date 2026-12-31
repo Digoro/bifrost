@@ -26,6 +26,7 @@ pub const WM_TRAY: u32 = WM_APP + 4;
 pub const WM_CLOSE_SEL: u32 = WM_APP + 5;
 pub const WM_SEARCH: u32 = WM_APP + 6; // wparam: first typed char (or 0)
 pub const WM_MIN_SEL: u32 = WM_APP + 7;
+pub const WM_TOGGLE_ALL: u32 = WM_APP + 8; // wparam: 1 = backwards
 
 const TIMER_SHOW: usize = 1;
 const SHOW_DELAY_MS: u32 = 90; // quick taps switch without flashing the UI
@@ -40,6 +41,7 @@ pub static TRIG_MOD: AtomicU8 = AtomicU8::new(0); // 0 = Alt, 1 = Ctrl
 pub static TRIG_KEY: AtomicU16 = AtomicU16::new(0x09);
 pub static CLOSE_KEY: AtomicU16 = AtomicU16::new(0x2E);
 pub static MIN_KEY: AtomicU16 = AtomicU16::new(0x24);
+pub static ALL_KEY: AtomicU16 = AtomicU16::new(0xC0);
 
 pub struct Item {
     pub hwnd: HWND,
@@ -89,6 +91,7 @@ pub struct State {
     first_row: usize,
     visible: bool,
     searching: bool,
+    all: bool, // every window is listed right now (toggled with the "all" key)
     prev_fg: HWND,
     lay: Layout,
     scale: f32,
@@ -112,6 +115,7 @@ impl State {
             first_row: 0,
             visible: false,
             searching: false,
+            all: false,
             prev_fg: null_mut(),
             lay: Layout::default(),
             scale: 0.0,
@@ -143,6 +147,7 @@ pub fn set_settings(cfg: Settings) {
     TRIG_KEY.store(cfg.trigger_key, Ordering::Relaxed);
     CLOSE_KEY.store(cfg.close_key, Ordering::Relaxed);
     MIN_KEY.store(cfg.minimize_key, Ordering::Relaxed);
+    ALL_KEY.store(cfg.all_key, Ordering::Relaxed);
     ST.with(|c| c.borrow_mut().cfg = cfg);
 }
 
@@ -216,6 +221,12 @@ fn enumerate(include_min: bool, mon: HMONITOR) -> Vec<HWND> {
     let mut ctx = EnumCtx { v: Vec::new(), include_min, mon };
     unsafe { EnumWindows(Some(enum_proc), &mut ctx as *mut _ as LPARAM) };
     ctx.v
+}
+
+unsafe fn cursor_monitor() -> HMONITOR {
+    let mut pt = POINT { x: 0, y: 0 };
+    GetCursorPos(&mut pt);
+    MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST)
 }
 
 // ───────────────────────── icon / title ─────────────────────────
@@ -502,27 +513,35 @@ pub unsafe fn activate(h: HWND) {
     }
 }
 
-unsafe fn begin(hwnd: HWND, s: &mut State, backwards: bool) {
+fn new_item(h: HWND) -> Item {
+    let minimized = unsafe { IsIconic(h) != 0 };
+    Item { hwnd: h, title: Vec::new(), icon: null_mut(), owned_icon: false, img: null_mut(), img_cached: false, thumb: 0, minimized }
+}
+
+/// Title and icon, fetched only once the overlay is actually shown.
+unsafe fn load_item(it: &mut Item) {
+    it.title = title_of(it.hwnd);
+    let (img, cached) = best_image(it.hwnd);
+    it.img = img;
+    it.img_cached = cached;
+    let (i, owned) = if img.is_null() { window_icon(it.hwnd) } else { (null_mut(), false) };
+    it.icon = i;
+    it.owned_icon = owned;
+}
+
+unsafe fn begin(hwnd: HWND, s: &mut State, backwards: bool, all: bool) {
     free_items(s);
     s.searching = false;
+    s.all = all;
     s.prev_fg = GetForegroundWindow();
-    let mon = if s.cfg.monitor_only {
-        let mut pt = POINT { x: 0, y: 0 };
-        GetCursorPos(&mut pt);
-        MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST)
-    } else {
-        null_mut()
-    };
-    let list = enumerate(s.cfg.include_minimized, mon);
+    let mon = if s.cfg.monitor_only && !all { cursor_monitor() } else { null_mut() };
+    let list = enumerate(s.cfg.include_minimized || all, mon);
     let n = list.len();
     if n == 0 {
         MODE.store(0, Ordering::Relaxed);
         return;
     }
-    s.items = list
-        .into_iter()
-        .map(|h| Item { hwnd: h, title: Vec::new(), icon: null_mut(), owned_icon: false, img: null_mut(), img_cached: false, thumb: 0, minimized: IsIconic(h) != 0 })
-        .collect();
+    s.items = list.into_iter().map(new_item).collect();
     s.view = (0..n).collect();
     s.sel = if n == 1 {
         0
@@ -588,13 +607,7 @@ unsafe fn show(hwnd: HWND, s: &mut State) {
     s.hover_btn = 0;
     refresh_colors(s);
     for it in s.items.iter_mut() {
-        it.title = title_of(it.hwnd);
-        let (img, cached) = best_image(it.hwnd);
-        it.img = img;
-        it.img_cached = cached;
-        let (i, owned) = if img.is_null() { window_icon(it.hwnd) } else { (null_mut(), false) };
-        it.icon = i;
-        it.owned_icon = owned;
+        load_item(it);
     }
     s.visible = true;
     apply_layout(hwnd, s);
@@ -610,6 +623,52 @@ unsafe fn step(hwnd: HWND, s: &mut State, back: bool) {
     if s.visible {
         ensure_visible(s);
         place_thumbs(hwnd, s);
+        InvalidateRect(hwnd, null(), 0);
+    }
+}
+
+/// The "all" key: opens the switcher with every window listed, or, while it is
+/// open, toggles between that and the list the settings ask for.
+unsafe fn toggle_all(hwnd: HWND, s: &mut State, back: bool) {
+    if s.items.is_empty() {
+        begin(hwnd, s, back, true);
+        return;
+    }
+    let selected = s.view.get(s.sel).map(|&i| s.items[i].hwnd);
+    if s.all {
+        let mon = if s.cfg.monitor_only { cursor_monitor() } else { null_mut() };
+        let base = enumerate(s.cfg.include_minimized, mon);
+        // Nothing would be left (every window is minimised): stay on the full list.
+        if !s.items.iter().any(|it| base.contains(&it.hwnd)) {
+            return;
+        }
+        s.items.retain_mut(|it| {
+            let keep = base.contains(&it.hwnd);
+            if !keep {
+                free_item(it);
+            }
+            keep
+        });
+        s.all = false;
+    } else {
+        for h in enumerate(true, null_mut()) {
+            if s.items.iter().any(|it| it.hwnd == h) {
+                continue;
+            }
+            let mut it = new_item(h);
+            if s.visible {
+                load_item(&mut it);
+            }
+            s.items.push(it);
+        }
+        s.all = true;
+    }
+    s.view = (0..s.items.len()).collect();
+    s.sel = s.items.iter().position(|it| Some(it.hwnd) == selected).unwrap_or(0);
+    s.hover = None;
+    s.hover_btn = 0;
+    if s.visible {
+        apply_layout(hwnd, s);
         InvalidateRect(hwnd, null(), 0);
     }
 }
@@ -644,12 +703,12 @@ unsafe fn finish(hwnd: HWND, s: &mut State, commit: bool) {
     }
 }
 
-/// Minimise the selected window. With "include minimised" on it stays in the
-/// list (dimmed); otherwise it leaves the list like a closed window.
+/// Minimise the selected window. When minimised windows are listed it stays in
+/// the list (dimmed); otherwise it leaves the list like a closed window.
 unsafe fn minimize_selected(hwnd: HWND, s: &mut State) {
     let Some(&ii) = s.view.get(s.sel) else { return };
     PostMessageW(s.items[ii].hwnd, WM_SYSCOMMAND, SC_MINIMIZE as usize, 0);
-    if s.cfg.include_minimized {
+    if s.cfg.include_minimized || s.all {
         s.items[ii].minimized = true;
         if s.visible {
             InvalidateRect(hwnd, null(), 0);
@@ -924,8 +983,12 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
         WM_NEXT => {
             ST.with(|c| {
                 let s = &mut *c.borrow_mut();
-                if s.items.is_empty() { begin(hwnd, s, wp == 1) } else { step(hwnd, s, wp == 1) }
+                if s.items.is_empty() { begin(hwnd, s, wp == 1, false) } else { step(hwnd, s, wp == 1) }
             });
+            0
+        }
+        WM_TOGGLE_ALL => {
+            ST.with(|c| toggle_all(hwnd, &mut c.borrow_mut(), wp == 1));
             0
         }
         WM_TIMER if wp == TIMER_SHOW => {

@@ -31,6 +31,7 @@ const TRIG: u8 = 5;
 const CLOSE: u8 = 6;
 const START: u8 = 7;
 const MINK: u8 = 8;
+const ALLK: u8 = 9;
 const CHIP: u8 = 100; // "part" id of a dropdown chip
 const WM_MOUSELEAVE: u32 = 0x02A3;
 
@@ -49,6 +50,7 @@ const CARDS: &[(&str, &[RowDef])] = &[
     ]),
     ("단축키", &[
         RowDef { id: TRIG, label: "전환 단축키" },
+        RowDef { id: ALLK, label: "전체 보기 (최소화 창 포함)" },
         RowDef { id: CLOSE, label: "선택한 창 닫기" },
         RowDef { id: MINK, label: "선택한 창 최소화" },
     ]),
@@ -175,7 +177,7 @@ fn ctl_rects(id: u8, row: &RECT, k: f32) -> Vec<(u8, RECT)> {
             v.push((CHIP, mk(x0 - s(8.0) - s(92.0), s(92.0), s(32.0))));
             v
         }
-        CLOSE | MINK => vec![(CHIP, mk(right - s(116.0), s(116.0), s(32.0)))],
+        CLOSE | MINK | ALLK => vec![(CHIP, mk(right - s(116.0), s(116.0), s(32.0)))],
         _ => vec![(0, mk(right - s(44.0), s(44.0), s(24.0)))], // toggle
     }
 }
@@ -474,6 +476,7 @@ unsafe fn click(hwnd: HWND, ui: &mut Ui, x: i32, y: i32) {
         (TRIG, p) => ui.cfg.trigger_mod = if p == 1 { Modifier::Ctrl } else { Modifier::Alt },
         (CLOSE, _) => return open_menu(hwnd, CLOSE, CLOSE_KEYS, ui.cfg.close_key, &rect, ui.k, light),
         (MINK, _) => return open_menu(hwnd, MINK, MIN_KEYS, ui.cfg.minimize_key, &rect, ui.k, light),
+        (ALLK, _) => return open_menu(hwnd, ALLK, ALL_KEYS, ui.cfg.all_key, &rect, ui.k, light),
         (AUTO, _) => ui.cfg.auto_scale = !ui.cfg.auto_scale,
         (MINI, _) => ui.cfg.include_minimized = !ui.cfg.include_minimized,
         (MON, _) => ui.cfg.monitor_only = !ui.cfg.monitor_only,
@@ -619,7 +622,7 @@ unsafe fn draw(mem: HDC, rc: RECT, ui: &Ui) {
                 // select trigger: outlined, chevron on the right
                 let bg = if hov(CHIP) { p.muted } else { p.bg };
                 gfx::bordered(g, x, y, w, h, 6.0 * k, argb(p.input, 255), argb(bg, 255));
-                let vk = match *id { TRIG => ui.cfg.trigger_key, MINK => ui.cfg.minimize_key, _ => ui.cfg.close_key };
+                let vk = match *id { TRIG => ui.cfg.trigger_key, MINK => ui.cfg.minimize_key, ALLK => ui.cfg.all_key, _ => ui.cfg.close_key };
                 let capturing = ui.capture == Some(*id);
                 let label = if capturing { "키를 누르세요".to_string() } else { key_label(vk) };
                 text(mem, ui.f_small, &label, RECT { left: r.left + s(12.0), top: r.top, right: r.right - s(28.0), bottom: r.bottom }, if capturing { p.primary } else { p.fg }, DT_LEFT | DT_VCENTER);
@@ -766,6 +769,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                         TRIG => ui.cfg.trigger_key = lp as u16,
                         CLOSE => ui.cfg.close_key = lp as u16,
                         MINK => ui.cfg.minimize_key = lp as u16,
+                        ALLK => ui.cfg.all_key = lp as u16,
                         _ => {}
                     }
                     commit(hwnd, ui);
@@ -848,10 +852,10 @@ fn capturing(hwnd: HWND, vk: u16) -> bool {
         ui.capture = None;
         // Esc cancels; the trigger key itself would make switching impossible
         if vk != VK_ESCAPE && vk != ui.cfg.trigger_key {
-            if id == CLOSE {
-                ui.cfg.close_key = vk;
-            } else {
-                ui.cfg.minimize_key = vk;
+            match id {
+                CLOSE => ui.cfg.close_key = vk,
+                ALLK => ui.cfg.all_key = vk,
+                _ => ui.cfg.minimize_key = vk,
             }
             unsafe { commit(hwnd, ui) };
         } else {

@@ -44,6 +44,8 @@ pub struct Settings {
     pub trigger_key: u16,
     pub close_key: u16,
     pub minimize_key: u16,
+    /// Modifier + this key lists every window, minimised and other monitors included.
+    pub all_key: u16,
 }
 
 impl Default for Settings {
@@ -58,6 +60,7 @@ impl Default for Settings {
             trigger_key: 0x09, // Tab
             close_key: 0x2E,   // Delete
             minimize_key: 0x24, // Home
+            all_key: 0xC0,     // `
         }
     }
 }
@@ -69,8 +72,13 @@ pub const MIN_KEYS: &[(&str, u16)] =
 pub const CLOSE_KEYS: &[(&str, u16)] =
     &[("Delete", 0x2E), ("W", 0x57), ("X", 0x58), ("End", 0x23), ("Insert", 0x2D), ("직접 지정…", 0)];
 
+/// "Off" value for an optional shortcut (no real key has this code).
+pub const KEY_NONE: u16 = 0xFF;
+pub const ALL_KEYS: &[(&str, u16)] =
+    &[("`", 0xC0), ("Q", 0x51), ("A", 0x41), ("Space", 0x20), ("사용 안 함", KEY_NONE), ("직접 지정…", 0)];
+
 pub fn key_name(vk: u16) -> String {
-    for t in [TRIGGER_KEYS, CLOSE_KEYS, MIN_KEYS] {
+    for t in [TRIGGER_KEYS, CLOSE_KEYS, MIN_KEYS, ALL_KEYS] {
         if let Some((n, _)) = t.iter().find(|(_, v)| *v == vk) {
             return n.to_string();
         }
@@ -86,7 +94,7 @@ pub fn key_name(vk: u16) -> String {
 /// Accepts names from the dialog tables, single letters/digits, F1–F12, Backspace.
 pub fn parse_key(s: &str) -> Option<u16> {
     let s = s.trim();
-    for t in [TRIGGER_KEYS, CLOSE_KEYS, MIN_KEYS] {
+    for t in [TRIGGER_KEYS, CLOSE_KEYS, MIN_KEYS, ALL_KEYS] {
         if let Some((_, v)) = t.iter().find(|(n, _)| n.eq_ignore_ascii_case(s)) {
             return Some(*v);
         }
@@ -147,6 +155,7 @@ impl Settings {
                 "trigger_key" => s.trigger_key = parse_key(v).unwrap_or(s.trigger_key),
                 "close_key" => s.close_key = parse_key(v).unwrap_or(s.close_key),
                 "minimize_key" => s.minimize_key = parse_key(v).unwrap_or(s.minimize_key),
+                "all_key" => s.all_key = parse_key(v).unwrap_or(s.all_key),
                 _ => {}
             }
         }
@@ -165,7 +174,7 @@ impl Settings {
             Theme::Dark => "dark",
         };
         let text = format!(
-            "view={view}\nauto_scale={}\ninclude_minimized={}\nmonitor_only={}\ntheme={theme}\ntrigger_modifier={}\ntrigger_key={}\nclose_key={}\nminimize_key={}\n",
+            "view={view}\nauto_scale={}\ninclude_minimized={}\nmonitor_only={}\ntheme={theme}\ntrigger_modifier={}\ntrigger_key={}\nclose_key={}\nminimize_key={}\nall_key={}\n",
             self.auto_scale,
             self.include_minimized,
             self.monitor_only,
@@ -173,6 +182,7 @@ impl Settings {
             key_name(self.trigger_key),
             key_name(self.close_key),
             key_name(self.minimize_key),
+            key_name(self.all_key),
         );
         let p = Self::path();
         if let Some(dir) = p.parent() {
