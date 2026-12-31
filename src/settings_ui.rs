@@ -111,27 +111,26 @@ thread_local! { static UI: RefCell<Option<Ui>> = const { RefCell::new(None) }; }
 
 // ───────────────────────── geometry ─────────────────────────
 
-const ROW_H: f32 = 46.0;
-const VIEW_H: f32 = 140.0; // the view-mode picker is a row of preview tiles
-const MARGIN: f32 = 24.0;
+const ROW_H: f32 = 40.0;
+const VIEW_H: f32 = 122.0; // the view-mode picker is a row of preview tiles
+const MARGIN: f32 = 20.0;
 const WIDTH: f32 = 480.0;
 
 struct Geo {
     labels: Vec<(&'static str, RECT)>,    // section labels
     cards: Vec<RECT>,                      // card backgrounds
     rows: Vec<(u8, &'static str, RECT, bool)>, // id, label, rect, first-in-card
-    footer: RECT,
     height: i32,
 }
 
 fn geometry(k: f32) -> Geo {
     let s = |v: f32| (v * k) as i32;
-    let mut y = s(88.0);
-    let mut g = Geo { labels: vec![], cards: vec![], rows: vec![], footer: RECT { left: 0, top: 0, right: 0, bottom: 0 }, height: 0 };
+    let mut y = s(68.0);
+    let mut g = Geo { labels: vec![], cards: vec![], rows: vec![], height: 0 };
     let (l, r) = (s(MARGIN), s(WIDTH - MARGIN));
     for (label, rows) in CARDS {
-        g.labels.push((label, RECT { left: l + s(4.0), top: y, right: r, bottom: y + s(20.0) }));
-        y += s(26.0);
+        g.labels.push((label, RECT { left: l + s(4.0), top: y, right: r, bottom: y + s(18.0) }));
+        y += s(22.0);
         let top = y;
         for (i, row) in rows.iter().enumerate() {
             let rh = s(if row.id == VIEW { VIEW_H } else { ROW_H });
@@ -139,10 +138,9 @@ fn geometry(k: f32) -> Geo {
             y += rh;
         }
         g.cards.push(RECT { left: l, top, right: r, bottom: y });
-        y += s(18.0);
+        y += s(12.0);
     }
-    g.footer = RECT { left: l + s(4.0), top: y - s(4.0), right: r, bottom: y + s(36.0) };
-    g.height = y + s(44.0);
+    g.height = y + s(8.0); // 20px below the last card
     g
 }
 
@@ -157,28 +155,28 @@ fn ctl_rects(id: u8, row: &RECT, k: f32) -> Vec<(u8, RECT)> {
             let gap = s(10.0);
             let inner = (row.right - row.left) - 2 * s(16.0);
             let w = (inner - 2 * gap) / 3;
-            let top = row.top + s(46.0);
+            let top = row.top + s(40.0);
             (0..3)
                 .map(|i| {
                     let left = row.left + s(16.0) + i * (w + gap);
-                    (i as u8, RECT { left, top, right: left + w, bottom: top + s(80.0) })
+                    (i as u8, RECT { left, top, right: left + w, bottom: top + s(70.0) })
                 })
                 .collect()
         }
         THEME => {
-            let w = s(76.0);
+            let w = s(68.0);
             let x0 = right - w * 3;
-            (0..3).map(|i| (i as u8, mk(x0 + w * i, w, s(32.0)))).collect()
+            (0..3).map(|i| (i as u8, mk(x0 + w * i, w, s(28.0)))).collect()
         }
         TRIG => {
-            let w = s(54.0);
+            let w = s(48.0);
             let x0 = right - w * 2;
-            let mut v: Vec<(u8, RECT)> = (0..2).map(|i| (i as u8, mk(x0 + w * i, w, s(32.0)))).collect();
-            v.push((CHIP, mk(x0 - s(8.0) - s(92.0), s(92.0), s(32.0))));
+            let mut v: Vec<(u8, RECT)> = (0..2).map(|i| (i as u8, mk(x0 + w * i, w, s(28.0)))).collect();
+            v.push((CHIP, mk(x0 - s(8.0) - s(88.0), s(88.0), s(28.0))));
             v
         }
-        CLOSE | MINK | ALLK => vec![(CHIP, mk(right - s(116.0), s(116.0), s(32.0)))],
-        _ => vec![(0, mk(right - s(44.0), s(44.0), s(24.0)))], // toggle
+        CLOSE | MINK | ALLK => vec![(CHIP, mk(right - s(108.0), s(108.0), s(28.0)))],
+        _ => vec![(0, mk(right - s(38.0), s(38.0), s(22.0)))], // toggle
     }
 }
 
@@ -234,9 +232,9 @@ pub fn open() {
                 cfg: current_settings(),
                 start: autostart_get(),
                 hover: None,
-                f_body: font(14.0 * k, 400),
-                f_bold: font(14.0 * k, 700),
-                f_small: font(13.0 * k, 400),
+                f_body: font(13.0 * k, 400),
+                f_bold: font(12.0 * k, 700),
+                f_small: font(12.0 * k, 400),
                 tracking: false, capture: None,
             })
         });
@@ -270,7 +268,7 @@ unsafe fn commit(hwnd: HWND, ui: &mut Ui) {
 
 // ───────────────────────── dropdown menu (shadcn "select" content) ─────────────────────────
 
-const ITEM_H: f32 = 32.0;
+const ITEM_H: f32 = 28.0;
 const MENU_PAD: f32 = 4.0;
 
 struct Menu {
@@ -316,7 +314,7 @@ unsafe fn open_menu(owner: HWND, kind: u8, items: &'static [(&'static str, u16)]
     let (w, h) = (chip.right - chip.left, items.len() as i32 * s(ITEM_H) + 2 * s(MENU_PAD));
     let mut pt = POINT { x: chip.left, y: chip.bottom + s(4.0) };
     ClientToScreen(owner, &mut pt);
-    MENU.with(|m| *m.borrow_mut() = Some(Menu { owner, kind, items, cur, hover: None, k, light, font: font(14.0 * k, 400) }));
+    MENU.with(|m| *m.borrow_mut() = Some(Menu { owner, kind, items, cur, hover: None, k, light, font: font(13.0 * k, 400) }));
     let hwnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, class.as_ptr(), null(), WS_POPUP, pt.x, pt.y, w, h,
                                owner, null_mut(), hinst, null());
     let pref: i32 = 2; // DWMWCP_ROUND (Windows 11)
@@ -518,8 +516,8 @@ pub fn render_to_bmp(path: &str, light: bool) {
         let k = 1.0;
         let mut cfg = Settings::default();
         cfg.theme = if light { Theme::Light } else { Theme::Dark };
-        let ui = Ui { k, cfg, start: true, hover: None, f_body: font(14.0, 400), f_bold: font(14.0, 700),
-                      f_small: font(13.0, 400), tracking: false, capture: None };
+        let ui = Ui { k, cfg, start: true, hover: None, f_body: font(13.0, 400), f_bold: font(12.0, 700),
+                      f_small: font(12.0, 400), tracking: false, capture: None };
         let (w, h) = (WIDTH as i32, geometry(k).height);
         let screen = GetDC(null_mut());
         let mem = CreateCompatibleDC(screen);
@@ -550,26 +548,29 @@ unsafe fn draw(mem: HDC, rc: RECT, ui: &Ui) {
     };
 
     // header: horizontal brand logo (mark + outlined Outfit SemiBold wordmark from docs/bifrost/logo.svg)
-    let hs = s(52.0);
-    let (ix, iy) = (s(MARGIN - 4.0), s(18.0));
+    let hs = s(36.0);
+    let (ix, iy) = (s(MARGIN), s(16.0));
     gfx::draw_mark(g, ix as f32, iy as f32, hs as f32); // vector, stays sharp at any DPI
     // logo.svg: viewBox 128 tall, wordmark path translated by (156, 89.2); #10272E, white on dark
     let sc = hs as f32 / 128.0;
     let word = if light { rgb(16, 39, 46) } else { rgb(255, 255, 255) };
     // wordmark nudged up so wordmark + tagline are centred on the mark
-    let lift = 7.0 * k;
+    let lift = 5.0 * k;
     gfx::fill_svg_path(g, wordmark_path(), ix as f32 + 156.0 * sc, iy as f32 + 89.2 * sc - lift, sc, argb(word, 255));
 
     // tagline under the wordmark: product family style ("Alt+Tab" in the brand colour)
-    let (tx, ty) = (ix + (156.0 * sc) as i32, iy + (89.2 * sc - lift) as i32 + s(6.0));
-    let old = SelectObject(mem, ui.f_small);
+    let (tx, ty) = (ix + (156.0 * sc) as i32, iy + (89.2 * sc - lift) as i32 + s(4.0));
+    let f_tag = font(11.0 * k, 400);
+    let old = SelectObject(mem, f_tag);
     let mut sz: SIZE = zeroed();
     let lead: Vec<u16> = "Alt+Tab ".encode_utf16().collect();
     GetTextExtentPoint32W(mem, lead.as_ptr(), lead.len() as i32, &mut sz);
     SelectObject(mem, old);
-    let line = |left: i32| RECT { left, top: ty, right: s(WIDTH), bottom: ty + s(18.0) };
-    text(mem, ui.f_small, "Alt+Tab", line(tx), p.primary, DT_LEFT | DT_VCENTER);
-    text(mem, ui.f_small, "확장", line(tx + sz.cx), p.dim, DT_LEFT | DT_VCENTER);
+    let line = |left: i32| RECT { left, top: ty, right: s(WIDTH), bottom: ty + s(15.0) };
+    text(mem, f_tag, "Alt+Tab", line(tx), p.primary, DT_LEFT | DT_VCENTER);
+    text(mem, f_tag, "확장", line(tx + sz.cx), p.dim, DT_LEFT | DT_VCENTER);
+
+    DeleteObject(f_tag);
 
     for (label, r) in &geo.labels {
         text(mem, ui.f_bold, label, *r, p.fg, DT_LEFT | DT_VCENTER);
@@ -583,7 +584,7 @@ unsafe fn draw(mem: HDC, rc: RECT, ui: &Ui) {
             hairline(&RECT { left: row.left + 1, top: row.top, right: row.right - 1, bottom: row.top + 1 });
         }
         let label_rect = if *id == VIEW {
-            RECT { left: row.left + s(16.0), top: row.top + s(14.0), right: row.right - s(16.0), bottom: row.top + s(40.0) }
+            RECT { left: row.left + s(16.0), top: row.top + s(12.0), right: row.right - s(16.0), bottom: row.top + s(34.0) }
         } else {
             RECT { left: row.left + s(16.0), top: row.top, right: row.right - s(16.0), bottom: row.bottom }
         };
@@ -643,8 +644,6 @@ unsafe fn draw(mem: HDC, rc: RECT, ui: &Ui) {
     }
     gfx::end(g);
 
-    text(mem, ui.f_small, "변경 사항은 바로 적용됩니다. 전환 화면에서 글자를 입력하면 검색하고, 마우스 가운데 버튼으로 창을 닫습니다.",
-         geo.footer, p.dim, DT_LEFT | DT_WORDBREAK);
 }
 
 /// One selectable preview tile of the view-mode picker (miniature of the real switcher).
@@ -659,7 +658,7 @@ unsafe fn view_tile(mem: HDC, g: gfx::G, ui: &Ui, p: &Palette, i: usize, r: &REC
     } else {
         gfx::bordered(g, x, y, w, h, s(8.0), argb(p.input, 255), argb(inner, 255));
     }
-    let (ax, ay, aw, ah) = (x + s(12.0), y + s(12.0), w - s(24.0), s(40.0));
+    let (ax, ay, aw, ah) = (x + s(10.0), y + s(10.0), w - s(20.0), s(34.0));
     match i {
         0 => {
             let cw = (aw - s(6.0)) / 2.0;
@@ -696,7 +695,7 @@ unsafe fn view_tile(mem: HDC, g: gfx::G, ui: &Ui, p: &Palette, i: usize, r: &REC
             }
         }
     }
-    let cap = RECT { left: r.left, top: r.bottom - (26.0 * k) as i32, right: r.right, bottom: r.bottom - (6.0 * k) as i32 };
+    let cap = RECT { left: r.left, top: r.bottom - (22.0 * k) as i32, right: r.right, bottom: r.bottom - (5.0 * k) as i32 };
     text(mem, ui.f_small, segs(VIEW)[i], cap, if selected { p.fg } else { p.dim }, DT_CENTER | DT_VCENTER);
 }
 
